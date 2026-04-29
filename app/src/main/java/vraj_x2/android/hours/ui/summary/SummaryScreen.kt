@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,8 +41,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +79,20 @@ fun SummaryScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var dropdownExpanded by remember { mutableStateOf(false) }
     var chartRange by remember { mutableStateOf(ChartRange.Weekly) }
+    var entryToDelete by remember { mutableStateOf<HoursEntry?>(null) }
+    val pullToRefreshState = rememberPullToRefreshState()
+
+    // Delete confirmation dialog
+    entryToDelete?.let { entry ->
+        DeleteConfirmationDialog(
+            entry = entry,
+            onConfirm = {
+                viewModel.deleteEntry(entry)
+                entryToDelete = null
+            },
+            onDismiss = { entryToDelete = null }
+        )
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -96,73 +115,115 @@ fun SummaryScreen(
             )
         }
     ) { padding ->
-        LazyColumn(
+        PullToRefreshBox(
+            isRefreshing = uiState.isLoading,
+            onRefresh = { viewModel.refresh() },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 16.dp,
-                bottom = 24.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            state = pullToRefreshState
         ) {
-            item {
-                HoursChartCard(
-                    weeklyPoints = uiState.weeklyChart,
-                    biWeeklyPoints = uiState.biWeeklyChart,
-                    selectedRange = chartRange,
-                    onRangeChange = { chartRange = it },
-                    isLoading = uiState.isChartLoading,
-                    error = uiState.chartError
-                )
-            }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 16.dp,
+                    bottom = 24.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                item {
+                    HoursChartCard(
+                        weeklyPoints = uiState.weeklyChart,
+                        biWeeklyPoints = uiState.biWeeklyChart,
+                        selectedRange = chartRange,
+                        onRangeChange = { chartRange = it },
+                        isLoading = uiState.isChartLoading,
+                        error = uiState.chartError
+                    )
+                }
 
-            item {
-                PeriodSelector(
-                    periods = uiState.periods,
-                    selectedIndex = uiState.selectedIndex,
-                    expanded = dropdownExpanded,
-                    onExpandedChange = { dropdownExpanded = it },
-                    onSelect = {
-                        dropdownExpanded = false
-                        viewModel.onPeriodSelected(it)
+                item {
+                    PeriodSelector(
+                        periods = uiState.periods,
+                        selectedIndex = uiState.selectedIndex,
+                        expanded = dropdownExpanded,
+                        onExpandedChange = { dropdownExpanded = it },
+                        onSelect = {
+                            dropdownExpanded = false
+                            viewModel.onPeriodSelected(it)
+                        }
+                    )
+                }
+
+                item {
+                    SummaryHeader(
+                        total = uiState.totalHours,
+                        primary = uiState.totalPrimary,
+                        secondary = uiState.totalSecondary
+                    )
+                }
+
+                when {
+                    uiState.isLoading -> {
+                        item { LoadingSection() }
                     }
-                )
-            }
-
-            item {
-                SummaryHeader(
-                    total = uiState.totalHours,
-                    primary = uiState.totalPrimary,
-                    secondary = uiState.totalSecondary
-                )
-            }
-
-            when {
-                uiState.isLoading -> {
-                    item { LoadingSection() }
-                }
-                uiState.error != null -> {
-                    item {
-                        Text(
-                            uiState.error!!,
-                            color = MaterialTheme.colorScheme.error
-                        )
+                    uiState.error != null -> {
+                        item {
+                            Text(
+                                uiState.error!!,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
-                }
-                uiState.entries.isEmpty() -> {
-                    item { Text("No entries yet") }
-                }
-                else -> {
-                    items(uiState.entries, key = { it.id }) { entry ->
-                        EntryCard(entry = entry, onDelete = viewModel::deleteEntry)
+                    uiState.entries.isEmpty() -> {
+                        item { EmptyEntriesState() }
+                    }
+                    else -> {
+                        items(uiState.entries, key = { it.id }) { entry ->
+                            EntryCard(
+                                entry = entry,
+                                onDelete = { entryToDelete = it }
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun DeleteConfirmationDialog(
+    entry: HoursEntry,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEE, MMM d") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete entry?") },
+        text = {
+            Text(
+                "Delete ${String.format("%.2f", entry.hours)} hours on ${entry.date.format(dateFormatter)}? This cannot be undone."
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Delete", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(18.dp)
+    )
 }
 
 @Composable
@@ -172,6 +233,34 @@ private fun LoadingSection() {
         contentAlignment = Alignment.Center
     ) {
         CircularProgressIndicator()
+    }
+}
+
+@Composable
+private fun EmptyEntriesState() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            Icons.Outlined.CalendarMonth,
+            contentDescription = null,
+            modifier = Modifier.size(64.dp),
+            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f)
+        )
+        Text(
+            "No entries this period",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+        )
+        Text(
+            "Hours you log will appear here",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+        )
     }
 }
 
@@ -549,11 +638,32 @@ private fun EntryCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = String.format("%.2f hrs", entry.hours),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = String.format("%.2f hrs", entry.hours),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (entry.hours > 8) androidx.compose.ui.graphics.Color(0xFFFFA726) else MaterialTheme.colorScheme.onSurface
+                        )
+                        if (entry.hours > 8) {
+                            Card(
+                                colors = CardDefaults.cardColors(
+                                    containerColor = androidx.compose.ui.graphics.Color(0xFFFFA726).copy(alpha = 0.15f)
+                                )
+                            ) {
+                                Text(
+                                    text = "OT",
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = androidx.compose.ui.graphics.Color(0xFFFFA726)
+                                )
+                            }
+                        }
+                    }
                     IconButton(onClick = { onDelete(entry) }) {
                         Icon(
                             Icons.Outlined.Delete,

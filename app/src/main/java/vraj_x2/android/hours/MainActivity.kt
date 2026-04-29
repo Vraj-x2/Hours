@@ -8,6 +8,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,7 +23,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.google.firebase.firestore.FirebaseFirestore
+import vraj_x2.android.hours.data.local.HoursDatabase
 import vraj_x2.android.hours.data.repository.HoursRepository
 import vraj_x2.android.hours.navigation.ScreenRoutes
 import vraj_x2.android.hours.notifications.HoursReminderWorker
@@ -59,7 +63,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             HoursTheme {
                 val navController = rememberNavController()
-                val repository = remember { HoursRepository(FirebaseFirestore.getInstance()) }
+                val database = remember { HoursDatabase.getInstance(applicationContext) }
+                val repository = remember { HoursRepository(database.hoursEntryDao()) }
                 val preferences = remember { UserPreferencesRepository(applicationContext.userPrefsDataStore) }
                 val notificationsEnabled by notificationsEnabledState
 
@@ -104,6 +109,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private const val ANIM_DURATION = 300
+
 @Composable
 private fun AppNavHost(
     navController: NavHostController,
@@ -118,7 +125,31 @@ private fun AppNavHost(
     NavHost(
         navController = navController,
         startDestination = startDestination,
-        modifier = modifier
+        modifier = modifier,
+        enterTransition = {
+            slideIntoContainer(
+                AnimatedContentTransitionScope.SlideDirection.Start,
+                tween(ANIM_DURATION)
+            ) + fadeIn(tween(ANIM_DURATION))
+        },
+        exitTransition = {
+            slideOutOfContainer(
+                AnimatedContentTransitionScope.SlideDirection.Start,
+                tween(ANIM_DURATION)
+            ) + fadeOut(tween(ANIM_DURATION))
+        },
+        popEnterTransition = {
+            slideIntoContainer(
+                AnimatedContentTransitionScope.SlideDirection.End,
+                tween(ANIM_DURATION)
+            ) + fadeIn(tween(ANIM_DURATION))
+        },
+        popExitTransition = {
+            slideOutOfContainer(
+                AnimatedContentTransitionScope.SlideDirection.End,
+                tween(ANIM_DURATION)
+            ) + fadeOut(tween(ANIM_DURATION))
+        }
     ) {
         composable(ScreenRoutes.AddHours.route) {
             AddHoursScreen(

@@ -6,38 +6,78 @@
     <group
         android:translateX="6"
         android:translateY="6">
+        <!-- Outer glow ring -->
         <path
-            android:pathData="M48,8a40,40 0 1,1 0,80a40,40 0 1,1 0,-80z"
+            android:pathData="M48,4a44,44 0 1,1 0,88a44,44 0 1,1 0,-88z"
             android:fillColor="#00000000"
-            android:strokeColor="#B2E3FF"
-            android:strokeWidth="6"
-            android:strokeAlpha="0.65"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:strokeColor="#EB1C24"
+            android:strokeWidth="1.5"
+            android:strokeAlpha="0.2" />
+        <!-- Red circle background -->
+        <path
+            android:pathData="M48,12a36,36 0 1,1 0,72a36,36 0 1,1 0,-72z"
+            android:fillColor="#EB1C24" />
+        <!-- Inner dark circle for depth -->
+        <path
+            android:pathData="M48,16a32,32 0 1,1 0,64a32,32 0 1,1 0,-64z"
+            android:fillColor="#C41219"
+            android:fillAlpha="0.3" />
+        <!-- Clock face inner circle -->
         <path
             android:pathData="M48,18a30,30 0 1,1 0,60a30,30 0 1,1 0,-60z"
-            android:fillColor="#122C4A"
-            android:fillAlpha="0.4" />
-        <path
-            android:pathData="M48,22a26,26 0 1,1 0,52a26,26 0 1,1 0,-52z"
             android:fillColor="#00000000"
             android:strokeColor="#FFFFFF"
+            android:strokeWidth="2"
+            android:strokeAlpha="0.15" />
+        <!-- Hour hand (pointing to ~10 o'clock) -->
+        <path
+            android:pathData="M48,48 L48,26"
+            android:fillColor="#00000000"
+            android:strokeColor="#ECECEC"
             android:strokeWidth="5"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:strokeLineCap="round" />
+        <!-- Minute hand (pointing to 3 o'clock) -->
         <path
-            android:pathData="M48,28 L48,48 L70,48"
+            android:pathData="M48,48 L68,48"
+            android:fillColor="#00000000"
+            android:strokeColor="#ECECEC"
+            android:strokeWidth="4"
+            android:strokeLineCap="round" />
+        <!-- Center dot -->
+        <path
+            android:pathData="M48,44a4,4 0 1,0 0,8a4,4 0 1,0 0,-8z"
+            android:fillColor="#ECECEC" />
+        <!-- 12 o'clock marker -->
+        <path
+            android:pathData="M48,14 L48,19"
             android:fillColor="#00000000"
             android:strokeColor="#FFFFFF"
-            android:strokeWidth="6"
+            android:strokeWidth="2.5"
             android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:strokeAlpha="0.6" />
+        <!-- 3 o'clock marker -->
         <path
-            android:pathData="M34,60 L46,72 L72,40"
+            android:pathData="M77,48 L82,48"
             android:fillColor="#00000000"
-            android:strokeColor="#7CF0D3"
-            android:strokeWidth="6"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.5"
             android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
+            android:strokeAlpha="0.6" />
+        <!-- 6 o'clock marker -->
+        <path
+            android:pathData="M48,77 L48,82"
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.5"
+            android:strokeLineCap="round"
+            android:strokeAlpha="0.6" />
+        <!-- 9 o'clock marker -->
+        <path
+            android:pathData="M14,48 L19,48"
+            android:fillColor="#00000000"
+            android:strokeColor="#FFFFFF"
+            android:strokeWidth="2.5"
+            android:strokeLineCap="round"
+            android:strokeAlpha="0.6" />
     </group>
 </vector>
