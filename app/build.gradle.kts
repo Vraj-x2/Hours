@@ -53,9 +53,11 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("androidx.navigation:navigation-compose:2.8.3")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("androidx.datastore:datastore-preferences:1.1.1")
+    implementation("com.google.android.gms:play-services-location:21.3.0")
+    // play-services pulls an old Fragment; 1.3+ is required for Activity Result APIs
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
 
     // Room (local SQLite database)
     implementation(libs.room.runtime)

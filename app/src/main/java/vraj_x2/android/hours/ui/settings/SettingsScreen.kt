@@ -1,286 +1,293 @@
 package vraj_x2.android.hours.ui.settings
 
-import androidx.compose.foundation.layout.Arrangement
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AttachMoney
-import androidx.compose.material.icons.outlined.BeachAccess
-import androidx.compose.material.icons.outlined.Notifications
-import androidx.compose.material.icons.outlined.NotificationsActive
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import java.time.LocalDate
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import vraj_x2.android.hours.data.preferences.UserPreferencesRepository
+import vraj_x2.android.hours.data.preferences.UserSettings
+import vraj_x2.android.hours.domain.formatHours
+import vraj_x2.android.hours.domain.formatMoney
+import vraj_x2.android.hours.geofence.WorkGeofence
+import vraj_x2.android.hours.hoursApp
+import vraj_x2.android.hours.notifications.Notifications
+import vraj_x2.android.hours.ui.components.MAX_HOURS
+import vraj_x2.android.hours.ui.components.MIN_HOURS
+import vraj_x2.android.hours.ui.components.NumberDialog
 
-@OptIn(ExperimentalMaterial3Api::class)
+private enum class NumberSetting { DefaultHours, HourlyRate, Vacation, Deductions }
+
 @Composable
-fun SettingsScreen(
-    notificationsEnabled: Boolean,
-    onRequestNotifications: () -> Unit,
-    onScheduleReminder: () -> Unit,
-    preferences: UserPreferencesRepository,
-    onBack: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(preferences)
-    )
-    val uiState = viewModel.uiState.collectAsStateWithLifecycle().value
-    val snackbarHostState = remember { SnackbarHostState() }
+fun SettingsScreen(snackbar: SnackbarHostState, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val app = context.hoursApp
+    val viewModel = viewModel { SettingsViewModel(app, app.preferences, app.repository) }
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isLocating by viewModel.isLocating.collectAsStateWithLifecycle()
 
-    LaunchedEffect(uiState.message) {
-        uiState.message?.let {
-            snackbarHostState.showSnackbar(it)
-            viewModel.consumeMessage()
+    var editing by remember { mutableStateOf<NumberSetting?>(null) }
+    var notificationsAllowed by remember { mutableStateOf(Notifications.canPost(context)) }
+    var showLocationRationale by remember { mutableStateOf(false) }
+    var captureOnGrant by remember { mutableStateOf(false) }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { notificationsAllowed = Notifications.canPost(context) }
+    LaunchedEffect(viewModel) { viewModel.messages.collect { snackbar.showSnackbar(it) } }
+
+    val backgroundLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (WorkGeofence.hasBackgroundPermission(context)) {
+            viewModel.enableLeaveAlert(captureOnGrant)
+        } else {
+            showLocationRationale = true
+        }
+    }
+    val foregroundLocation = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        when {
+            !WorkGeofence.hasForegroundPermission(context) -> showLocationRationale = true
+            WorkGeofence.hasBackgroundPermission(context) -> viewModel.enableLeaveAlert(captureOnGrant)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                backgroundLocation.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+    }
+    val requestLeaveAlert = { capture: Boolean ->
+        captureOnGrant = capture
+        foregroundLocation.launch(
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        )
+    }
+    val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        uri?.let(viewModel::exportBackup)
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::restoreBackup)
+    }
+    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notificationsAllowed = Notifications.canPost(context)
+        if (!notificationsAllowed) context.startActivity(appSettingsIntent(context.packageName))
+    }
+
+    Column(
+        modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(vertical = 16.dp)
+    ) {
+        Text(
+            "Settings",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp)
+        )
+
+        Section("Logging & pay")
+        SettingRow("Default hours", "${settings.defaultHours.formatHours()} h") { editing = NumberSetting.DefaultHours }
+        SettingRow("Hourly rate", settings.hourlyRate.formatMoney()) { editing = NumberSetting.HourlyRate }
+        SettingRow("Vacation pay", "${(settings.vacationRate * 100).formatHours()}%") { editing = NumberSetting.Vacation }
+        SettingRow("Tax & deductions (estimate)", "${(settings.deductionRate * 100).formatHours()}%") {
+            editing = NumberSetting.Deductions
+        }
+
+        Section("Reminders")
+        ListItem(
+            headlineContent = { Text("Daily reminder") },
+            supportingContent = {
+                Text(if (notificationsAllowed) "10 PM, only if nothing is logged" else "Notifications are off")
+            },
+            trailingContent = {
+                if (!notificationsAllowed) {
+                    TextButton(onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            context.startActivity(appSettingsIntent(context.packageName))
+                        }
+                    }) { Text("Allow") }
+                }
+            },
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
+        )
+        ListItem(
+            headlineContent = { Text("Leave-work alert") },
+            supportingContent = {
+                Text(
+                    when {
+                        settings.leaveAlertEnabled -> "Notifies you when you leave work"
+                        else -> "Turn on while you're at work to save the spot"
+                    }
+                )
+            },
+            trailingContent = {
+                if (isLocating) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                } else {
+                    Switch(
+                        checked = settings.leaveAlertEnabled,
+                        onCheckedChange = { on -> if (on) requestLeaveAlert(false) else viewModel.disableLeaveAlert() }
+                    )
+                }
+            },
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background)
+        )
+        if (settings.leaveAlertEnabled) {
+            TextButton(
+                onClick = { requestLeaveAlert(true) },
+                enabled = !isLocating,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            ) { Text("I'm at work now — update location") }
+        }
+
+        Section("Backup")
+        ActionRow("Back up hours", "Save a file to Drive or your phone") {
+            exportLauncher.launch("hours-backup-${LocalDate.now()}.csv")
+        }
+        ActionRow("Restore from backup", "Adds entries you don't already have") {
+            restoreLauncher.launch(arrayOf("text/*", "application/octet-stream"))
         }
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Back"
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color.Transparent
-                )
-            )
+    editing?.let { setting ->
+        SettingDialog(setting, settings, onDismiss = { editing = null }) { transform ->
+            viewModel.update(transform)
+            editing = null
         }
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Notifications Card
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
+    }
+
+    if (showLocationRationale) {
+        AlertDialog(
+            onDismissRequest = { showLocationRationale = false },
+            title = { Text("Location access needed") },
+            text = {
+                Text(
+                    "To notice when you leave work, Hours needs location set to \"Allow all the time\". " +
+                        "Your location never leaves your phone."
                 )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            if (notificationsEnabled) Icons.Outlined.NotificationsActive
-                            else Icons.Outlined.Notifications,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Text(
-                            text = "Daily Reminder",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                        )
-                    }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showLocationRationale = false
+                    context.startActivity(appSettingsIntent(context.packageName))
+                }) { Text("Open settings") }
+            },
+            dismissButton = { TextButton(onClick = { showLocationRationale = false }) { Text("Not now") } }
+        )
+    }
+}
 
-                    Text(
-                        text = if (notificationsEnabled) {
-                            "Notifications are enabled. You'll receive a daily reminder to log your hours."
-                        } else {
-                            "Enable notifications to get a daily reminder to log hours."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                    )
-
-                    FilledTonalButton(
-                        onClick = onRequestNotifications,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(
-                            if (notificationsEnabled) Icons.Outlined.NotificationsActive
-                            else Icons.Outlined.Notifications,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text(if (notificationsEnabled) "Notifications on" else "Enable notifications")
-                    }
-
-                    FilledTonalButton(
-                        onClick = onScheduleReminder,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.Schedule,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text("Schedule daily reminder")
-                    }
-                }
-            }
-
-            // Pay Settings Card
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            Icons.Outlined.AttachMoney,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Text(
-                            text = "Pay Settings",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                        )
-                    }
-
-                    OutlinedTextField(
-                        value = uiState.hourlyRateInput,
-                        onValueChange = viewModel::onHourlyRateChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Hourly rate") },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Outlined.AttachMoney,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    OutlinedTextField(
-                        value = uiState.vacationRateInput,
-                        onValueChange = viewModel::onVacationRateChange,
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Vacation rate (%)") },
-                        leadingIcon = {
-                            Icon(
-                                Icons.Outlined.BeachAccess,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp)
-                    )
-
-                    Button(
-                        onClick = viewModel::save,
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !uiState.isSaving,
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text(if (uiState.isSaving) "Saving..." else "Save pay settings")
-                    }
-                }
-            }
-
-            // About Card
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant
-                )
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(
-                        text = "About",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                    )
-                    Text(
-                        text = "Hours v1.0",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = "Track your work hours and pay estimates.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
+@Composable
+private fun SettingDialog(
+    setting: NumberSetting,
+    settings: UserSettings,
+    onDismiss: () -> Unit,
+    onSave: ((UserSettings) -> UserSettings) -> Unit
+) {
+    when (setting) {
+        NumberSetting.DefaultHours -> NumberDialog(
+            title = "Default hours",
+            initial = settings.defaultHours.formatHours(),
+            validate = { it in MIN_HOURS..MAX_HOURS },
+            errorText = "Between ${MIN_HOURS.formatHours()} and ${MAX_HOURS.formatHours()}",
+            suffix = "h",
+            onDismiss = onDismiss,
+            onConfirm = { v -> onSave { it.copy(defaultHours = v) } }
+        )
+        NumberSetting.HourlyRate -> NumberDialog(
+            title = "Hourly rate",
+            initial = "%.2f".format(settings.hourlyRate),
+            validate = { it > 0 && it < MAX_RATE },
+            errorText = "Enter a valid rate",
+            suffix = "$/h",
+            onDismiss = onDismiss,
+            onConfirm = { v -> onSave { it.copy(hourlyRate = v) } }
+        )
+        NumberSetting.Vacation -> PercentDialog("Vacation pay", settings.vacationRate, onDismiss) { v ->
+            onSave { it.copy(vacationRate = v) }
+        }
+        NumberSetting.Deductions -> PercentDialog("Tax & deductions", settings.deductionRate, onDismiss) { v ->
+            onSave { it.copy(deductionRate = v) }
         }
     }
 }
+
+@Composable
+private fun PercentDialog(title: String, rate: Double, onDismiss: () -> Unit, onConfirm: (Double) -> Unit) {
+    NumberDialog(
+        title = title,
+        initial = (rate * 100).formatHours(),
+        validate = { it in 0.0..PERCENT_MAX },
+        errorText = "Between 0 and 100",
+        suffix = "%",
+        onDismiss = onDismiss,
+        onConfirm = { onConfirm(it / 100) }
+    )
+}
+
+@Composable
+private fun Section(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 4.dp)
+    )
+}
+
+@Composable
+private fun SettingRow(label: String, value: String, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(label) },
+        trailingContent = { Text(value, style = MaterialTheme.typography.titleMedium) },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+        modifier = Modifier.clickable(onClick = onClick)
+    )
+}
+
+@Composable
+private fun ActionRow(label: String, description: String, onClick: () -> Unit) {
+    ListItem(
+        headlineContent = { Text(label) },
+        supportingContent = { Text(description) },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+        modifier = Modifier.clickable(onClick = onClick)
+    )
+}
+
+private fun appSettingsIntent(packageName: String) =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+private const val MAX_RATE = 1_000.0
+private const val PERCENT_MAX = 100.0

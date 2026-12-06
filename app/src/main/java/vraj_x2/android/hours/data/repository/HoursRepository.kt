@@ -1,79 +1,82 @@
 package vraj_x2.android.hours.data.repository
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import vraj_x2.android.hours.data.local.HoursEntryDao
 import vraj_x2.android.hours.data.local.HoursEntryEntity
 import vraj_x2.android.hours.data.model.HoursEntry
 import vraj_x2.android.hours.data.model.WorkLocation
-import java.time.Instant
+import vraj_x2.android.hours.domain.HoursCsv
+import vraj_x2.android.hours.domain.HoursCsv.toRow
 import java.time.LocalDate
-import java.time.ZoneId
 
-class HoursRepository(
-    private val dao: HoursEntryDao,
-    private val zoneId: ZoneId = ZoneId.systemDefault()
-) {
+class HoursRepository(private val dao: HoursEntryDao) {
 
-    suspend fun addHoursEntry(
-        date: LocalDate,
-        hours: Double,
-        location: WorkLocation,
-        loggedAt: Instant
-    ): String {
-        val entity = HoursEntryEntity(
-            dateEpochDay = date.toEpochDay(),
-            hours = hours,
-            location = location.name,
-            createdAtEpochMilli = Instant.now().toEpochMilli(),
-            loggedAtEpochMilli = loggedAt.toEpochMilli()
+    suspend fun add(date: LocalDate, hours: Double, location: WorkLocation, isStat: Boolean): Long =
+        dao.insert(newEntity(HoursCsv.Row(date, hours, location, isStat)))
+
+    suspend fun exportCsv(): String = HoursCsv.encode(dao.getAll().mapNotNull { it.toDomain()?.toRow() })
+
+    /** Adds backup rows that aren't already here; returns how many were added. */
+    suspend fun importCsv(text: String): Int {
+        val incoming = HoursCsv.decode(text)
+        val existing = dao.getAll().mapNotNull { it.toDomain()?.toRow() }
+        val toAdd = HoursCsv.newRows(existing, incoming)
+        dao.insertAll(toAdd.map(::newEntity))
+        return toAdd.size
+    }
+
+    private fun newEntity(row: HoursCsv.Row): HoursEntryEntity {
+        val now = System.currentTimeMillis()
+        return HoursEntryEntity(
+            dateEpochDay = row.date.toEpochDay(),
+            hours = row.hours,
+            location = row.location.name,
+            createdAtEpochMilli = now,
+            loggedAtEpochMilli = now,
+            isStat = row.isStat,
+            statMultiplier = if (row.isStat) STAT_MULTIPLIER_STORED else 1.0
         )
-        val id = dao.insert(entity)
-        return id.toString()
     }
 
-    suspend fun updateHoursEntry(
-        id: String,
-        date: LocalDate,
-        hours: Double,
-        location: WorkLocation,
-        loggedAt: Instant
-    ) {
-        val existing = dao.getById(id.toLong()) ?: return
-        val updated = existing.copy(
-            dateEpochDay = date.toEpochDay(),
-            hours = hours,
-            location = location.name,
-            loggedAtEpochMilli = loggedAt.toEpochMilli()
+    suspend fun update(entry: HoursEntry) {
+        val existing = dao.getById(entry.id) ?: return
+        dao.update(
+            existing.copy(
+                dateEpochDay = entry.date.toEpochDay(),
+                hours = entry.hours,
+                location = entry.location.name,
+                isStat = entry.isStat,
+                statMultiplier = if (entry.isStat) STAT_MULTIPLIER_STORED else 1.0
+            )
         )
-        dao.update(updated)
     }
 
-    suspend fun deleteEntry(id: String) {
-        dao.deleteById(id.toLong())
-    }
+    suspend fun delete(id: Long) = dao.deleteById(id)
 
-    suspend fun getEntriesInRange(
-        startDate: LocalDate,
-        endDate: LocalDate
-    ): List<HoursEntry> {
-        val entities = dao.getEntriesInRange(
-            startEpochDay = startDate.toEpochDay(),
-            endEpochDay = endDate.toEpochDay()
-        )
-        return entities.mapNotNull { it.toHoursEntry() }
-    }
+    suspend fun totalHoursOn(date: LocalDate): Double = dao.totalHoursOn(date.toEpochDay())
 
-    private fun HoursEntryEntity.toHoursEntry(): HoursEntry? {
-        val loc = runCatching { WorkLocation.valueOf(location) }.getOrElse { return null }
+    suspend fun totalHoursBetween(start: LocalDate, end: LocalDate): Double =
+        dao.totalHoursBetween(start.toEpochDay(), end.toEpochDay())
+
+    fun observeChanges(): Flow<Unit> = dao.observeChanges().map { }
+
+    fun observeRange(start: LocalDate, end: LocalDate): Flow<List<HoursEntry>> =
+        dao.observeInRange(start.toEpochDay(), end.toEpochDay())
+            .map { rows -> rows.mapNotNull { it.toDomain() } }
+
+    private fun HoursEntryEntity.toDomain(): HoursEntry? {
+        val loc = WorkLocation.entries.firstOrNull { it.name == location } ?: return null
         return HoursEntry(
-            id = id.toString(),
+            id = id,
             date = LocalDate.ofEpochDay(dateEpochDay),
             hours = hours,
             location = loc,
-            createdAt = Instant.ofEpochMilli(createdAtEpochMilli),
-            loggedAt = Instant.ofEpochMilli(loggedAtEpochMilli),
-            hourlyRate = hourlyRate,
-            isStat = isStat,
-            statMultiplier = statMultiplier
+            isStat = isStat
         )
+    }
+
+    private companion object {
+        const val STAT_MULTIPLIER_STORED = 1.5
     }
 }
